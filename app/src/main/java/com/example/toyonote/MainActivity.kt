@@ -1,5 +1,8 @@
 package com.example.toyonote
 
+import android.app.AlertDialog
+import android.widget.CheckBox
+import org.json.JSONObject
 import android.app.Activity
 import android.content.Context
 import android.os.Bundle
@@ -122,6 +125,19 @@ class MainActivity : Activity() {
             "Bearer токен",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         )
+        val showTokenCb = CheckBox(this).apply {
+                text = "Показать токен"
+                setOnCheckedChangeListener { _, isChecked ->
+                    val pos = tokenEt.selectionEnd.coerceAtLeast(0)
+                    tokenEt.inputType = if (isChecked) {
+                        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    } else {
+                        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    }
+                    tokenEt.setSelection(pos.coerceAtMost(tokenEt.text.length))
+                }
+            }      
+        
         val (dbBox, dbEt) = field(
             "Database ID (common)",
             current.databaseId,
@@ -163,6 +179,53 @@ class MainActivity : Activity() {
             current.targetLang,
             "ru"
         )
+
+        val importBtn = Button(this).apply {
+                        text = "Заполнить из JSON"
+                        setOnClickListener {
+                            val jsonInput = EditText(this@MainActivity).apply {
+                                hint = """{"token":"...","colWordId":"...","colTranslationId":"...","colTranscriptionId":"..."}"""
+                                minLines = 5
+                                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                            }
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Вставьте JSON с настройками")
+                                .setView(jsonInput)
+                                .setPositiveButton("Заполнить") { _, _ ->
+                                    try {
+                                        val json = JSONObject(jsonInput.text.toString().trim())
+                                        if (!json.isNull("apiUrl")) urlEt.setText(json.optString("apiUrl"))
+                                        if (!json.isNull("token")) tokenEt.setText(json.optString("token"))
+                                        if (!json.isNull("databaseId")) dbEt.setText(json.optString("databaseId"))
+                                        if (!json.isNull("collectionId")) collectionEt.setText(json.optString("collectionId"))
+                                        if (!json.isNull("tableOrder")) {
+                                            json.optString("tableOrder").trim().toIntOrNull()?.let {
+                                                orderEt.setText(it.toString())
+                                            }
+                                        }
+                                        if (!json.isNull("colWordId")) colWordEt.setText(json.optString("colWordId"))
+                                        if (!json.isNull("colTranslationId")) colTransEt.setText(json.optString("colTranslationId"))
+                                        if (!json.isNull("colTranscriptionId")) colPhonEt.setText(json.optString("colTranscriptionId"))
+                                        if (!json.isNull("sl")) slEt.setText(json.optString("sl"))
+                                        if (!json.isNull("tl")) tlEt.setText(json.optString("tl"))
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Поля заполнены — проверьте и нажмите «Сохранить настройки»",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Некорректный JSON: ${e.message}",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                                .setNegativeButton("Отмена", null)
+                                .show()
+                        }
+                    }
+
 
         val saveBtn = Button(this).apply {
             text = "Сохранить настройки"
