@@ -1,0 +1,308 @@
+package com.example.toyonote
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.Executors
+
+class SaveWordActivity : Activity() {
+
+    private val executor = Executors.newSingleThreadExecutor()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val rawText = when (intent?.action) {
+            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            else -> null
+        }?.toString()?.trim().orEmpty()
+
+        if (rawText.isEmpty()) {
+            finish()
+            return
+        }
+
+        val cfg = YonotePrefs.load(this)
+        if (!cfg.isReady) {
+            Toast.makeText(
+                this,
+                "Сначала заполните настройки в приложении To Yonote",
+                Toast.LENGTH_LONG
+            ).show()
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+            return
+        }
+
+        val wordInput = EditText(this).apply {
+            hint = "Word"
+            setText(rawText)
+        }
+        val translationInput = EditText(this).apply {
+            hint = "Translation (загрузка...)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 4
+        }
+        val variantsHint = TextView(this).apply {
+            text = "Варианты перевода:"
+            textSize = 12f
+            setPadding(0, 8, 0, 0)
+            visibility = View.GONE
+        }
+        val variantsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 4, 0, 8)
+        }
+        val transcriptionInput = EditText(this).apply {
+            hint = "Transcription"
+        }
+        val statusText = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, 8, 0, 0)
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+            addView(wordInput)
+            addView(translationInput)
+            addView(variantsHint)
+            addView(variantsContainer)
+            addView(transcriptionInput)
+            addView(statusText)
+        }
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Добавить в Yonote")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("Сохранить", null)
+            .setNegativeButton("Отмена") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .create()
+
+        dialog.show()
+
+        val saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        saveBtn.setOnClickListener {
+            val word = wordInput.text.toString().trim()
+            val translation = translationInput.text.toString().trim()
+            val transcription = transcriptionInput.text.toString().trim()
+
+            if (word.isEmpty()) {
+                statusText.text = "Поле Word не может быть пустым"
+                return@setOnClickListener
+            }
+
+            saveBtn.isEnabled = false
+            saveBtn.text = "Сохранение..."
+            statusText.text = "Отправка в Yonote..."
+
+            executor.execute {
+                val (ok, info) = postToYonote(cfg, word, translation, transcription)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (ok) {
+                        YonotePrefs.bumpTableOrder(this, cfg.nextTableOrder)
+                        Toast.makeText(this, "Сохранено в Yonote", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                        finish()
+                    } else {
+                        statusText.text = info
+                        saveBtn.isEnabled = true
+                        saveBtn.text = "Сохранить"
+                    }
+                }
+            }
+        }
+
+        executor.execute {
+            try {
+                val (variants, transcription) = fetchTranslation(rawText, cfg.sourceLang, cfg.targetLang)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || !dialog.isShowing) return@runOnUiThread
+
+                    translationInput.hint = if (variants.isNotEmpty()) {
+                        "Translation"
+                    } else {
+                        "Варианты не найдены — введите вручную"
+                    }
+                    transcriptionInput.setText(transcription)
+
+                    if (variants.isNotEmpty()) {
+                        variantsHint.visibility = View.VISIBLE
+                    }
+
+                    val boxes = mutableListOf<CheckBox>()
+                    fun syncTranslation() {
+                        translationInput.setText(
+                            boxes.filter { it.isChecked }.joinToString(", ") { it.text.toString() }
+                        )
+                    }
+
+                    variants.forEachIndexed { idx, term ->
+                        val cb = CheckBox(this).apply {
+                            text = term
+                            isChecked = idx == 0
+                            setOnCheckedChangeListener { _, _ -> syncTranslation() }
+                        }
+                        boxes.add(cb)
+                        variantsContainer.addView(cb)
+                    }
+                    if (variants.isNotEmpty()) syncTranslation()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && dialog.isShowing) {
+                        translationInput.hint = "Не удалось загрузить перевод"
+                        statusText.text = "Ошибка перевода: ${e.message}"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun nowIsoUtc(): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("UTC")
+        return fmt.format(Date())
+    }
+
+    private fun buildAddRowOp(
+        cfg: YonotePrefs.Config,
+        rowId: String,
+        now: String
+    ): JSONObject {
+        val rowVal = JSONObject().apply {
+            put("id", rowId)
+            put("type", "row")
+            put("collectionId", cfg.collectionId)
+            put("parentDocumentId", cfg.databaseId)
+            put("title", "")
+            put("text", "")
+            put("textLoaded", false)
+            put("icon", JSONObject.NULL)
+            put("properties", JSONObject())
+            put("values", JSONObject())
+            put("tableOrder", cfg.nextTableOrder)
+            put("collaboratorIds", JSONArray())
+            put("child", JSONArray())
+            put("style", JSONObject())
+            put("cellStyle", JSONObject())
+            put("tasks", JSONObject().apply {
+                put("completed", 0)
+                put("total", 0)
+            })
+            put("createdAt", now)
+            put("updatedAt", now)
+            put("archivedAt", JSONObject.NULL)
+            put("displayConfig", JSONObject.NULL)
+            put("o", JSONObject.NULL)
+            put("numId", JSONObject.NULL)
+            put("commentsCount", JSONObject.NULL)
+            put("calendarChangesSubscriptionId", JSONObject.NULL)
+            put("documentChangesSubscriptionId", "")
+            put("isIconSelectingProgress", false)
+            put("isDescriptionVisible", false)
+            put("embedsDisabled", false)
+        }
+
+        return JSONObject().apply {
+            put("path", "rows.$rowId")
+            put("op", "add")
+            put("val", rowVal)
+        }
+    }
+
+    private fun buildCellUpdateOp(rowId: String, colId: String, value: String): JSONObject =
+        JSONObject().apply {
+            put("path", "rows.$rowId.values.$colId")
+            put("op", "update")
+            put("val", value)
+        }
+
+    private fun buildTransactionPayload(
+        cfg: YonotePrefs.Config,
+        rowId: String,
+        word: String,
+        translation: String,
+        transcription: String
+    ): String {
+        val now = nowIsoUtc()
+        val ops = JSONArray().apply {
+            put(buildAddRowOp(cfg, rowId, now))
+            put(buildCellUpdateOp(rowId, cfg.colWordId, word))
+            put(buildCellUpdateOp(rowId, cfg.colTranslationId, translation))
+            put(buildCellUpdateOp(rowId, cfg.colTranscriptionId, transcription))
+        }
+        return JSONObject().apply {
+            put(cfg.databaseId, ops)
+        }.toString()
+    }
+
+    private fun postToYonote(
+        cfg: YonotePrefs.Config,
+        word: String,
+        translation: String,
+        transcription: String
+    ): Pair<Boolean, String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val rowId = UUID.randomUUID().toString()
+            val payload = buildTransactionPayload(cfg, rowId, word, translation, transcription)
+
+            conn = (URL(cfg.apiUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Authorization", "Bearer ${cfg.token}")
+            }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val okFlag = try {
+                    val json = JSONObject(body)
+                    !json.has("ok") || json.optBoolean("ok", true)
+                } catch (_: Exception) {
+                    true
+                }
+                if (okFlag) true to "OK" else false to "Yonote вернул ошибку: ${body.take(180)}"
+            } else {
+                val errBody = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                false to "Yonote HTTP $code: ${errBody.take(180)}"
+            }
+        } catch (e: Exception) {
+            false to "Ошибка сети: ${e.message}"
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    override fun onDestroy() {
+        executor.shutdown()
+        super.onDestroy()
+    }
+}
