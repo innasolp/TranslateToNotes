@@ -1,4 +1,4 @@
-package com.example.toyonote
+package com.example.translatetonotes
 
 import android.app.Activity
 import android.app.AlertDialog
