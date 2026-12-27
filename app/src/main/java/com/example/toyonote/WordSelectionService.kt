@@ -16,8 +16,10 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 
 class WordSelectionService : AccessibilityService() {
 
@@ -27,15 +29,22 @@ class WordSelectionService : AccessibilityService() {
     }
 
     private var overlayView: View? = null
+    private var shortcutCallback: Any? = null
     private var currentWord: String = ""
     private var lastSelectionPackage: String = ""
 
     private val hideRunnable = Runnable { hideButton() }
 
-    private val longClickCheckRunnable = Runnable {
-        val selected = findSelectedTextFromRoot()
+    private val toolbarCheckRunnable = Runnable {
+        val selected = findSelectedTextFromWindows()
         if (selected != null) {
             showButton(selected)
+            return@Runnable
+        }
+        val toolbarPkg = findSelectionToolbarPackage()
+        if (toolbarPkg != null) {
+            lastSelectionPackage = toolbarPkg
+            showButton("")
         }
     }
 
@@ -50,29 +59,24 @@ class WordSelectionService : AccessibilityService() {
         try {
             val callback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
                 override fun onClicked(controller: AccessibilityButtonController) {
-                    val word = findSelectedTextFromRoot()
+                    val word = findSelectedTextFromWindows()
                         ?: currentWord.takeIf { it.isNotBlank() }
-                    if (word != null) {
-                        openSaveDialog(word)
-                        handler.postDelayed({ hideButton() }, 200L)
-                    } else {
-                        Toast.makeText(
-                            this@WordSelectionService,
-                            "Выделенный текст не найден (Stepik не отдаёт это выделение)",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    triggerSave(word)
                 }
             }
+            shortcutCallback = callback
             accessibilityButtonController.registerAccessibilityButtonCallback(callback, handler)
-        } catch (_: Exception) {
-            // Системная кнопка может быть недоступна на части прошивок
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Ошибка кнопки Y: ${e.javaClass.simpleName}",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
-
         val pkg = event.packageName?.toString().orEmpty()
 
         when (event.eventType) {
@@ -83,10 +87,11 @@ class WordSelectionService : AccessibilityService() {
                 return
             }
 
-            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
                 if (pkg == packageName) return
-                handler.removeCallbacks(longClickCheckRunnable)
-                handler.postDelayed(longClickCheckRunnable, 400L)
+                handler.removeCallbacks(toolbarCheckRunnable)
+                handler.postDelayed(toolbarCheckRunnable, 350L)
                 return
             }
 
@@ -137,7 +142,7 @@ class WordSelectionService : AccessibilityService() {
 
         val selected = nodeSelection?.takeIf { it.isNotEmpty() }
             ?: extractFromEvent(event)
-            ?: findSelectedTextFromRoot()
+            ?: findSelectedTextFromWindows()
 
         if (selected != null) {
             if (selected.length in 1..MAX_WORD_LENGTH) {
@@ -146,28 +151,178 @@ class WordSelectionService : AccessibilityService() {
             } else {
                 hideButton()
             }
-        } else if (nodeHasClearedSelection || event.fromIndex == event.toIndex) {
-            hideButton()
+        } else {
+            val toolbarPkg = findSelectionToolbarPackage()
+            if (toolbarPkg != null) {
+                lastSelectionPackage = toolbarPkg
+                showButton("")
+            } else if (nodeHasClearedSelection || event.fromIndex == event.toIndex) {
+                hideButton()
+            }
         }
     }
 
-    private fun findSelectedTextFromRoot(): String? {
-        val root = try {
+    private fun triggerSave(directWord: String?) {
+        if (!directWord.isNullOrBlank()) {
+            openSaveDialog(directWord, readClipboard = false)
+            handler.postDelayed({ hideButton() }, 200L)
+            return
+        }
+
+        val clickedCopy = clickCopyButtonInWindows()
+        if (clickedCopy) {
+            Toast.makeText(this, "Копирую и открываю...", Toast.LENGTH_SHORT).show()
+            handler.postDelayed({
+                openSaveDialog("", readClipboard = true)
+                handler.postDelayed({ hideButton() }, 200L)
+            }, 250L)
+        } else {
+            Toast.makeText(
+                this,
+                "«Копировать» не найдено — читаю буфер",
+                Toast.LENGTH_SHORT
+            ).show()
+            openSaveDialog("", readClipboard = true)
+            handler.postDelayed({ hideButton() }, 200L)
+        }
+    }
+
+    private fun getSortedWindows(): List<AccessibilityWindowInfo> =
+        try {
+            windows?.sortedByDescending { it.layer }.orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+    private fun findSelectedTextFromWindows(): String? {
+        val winList = getSortedWindows()
+        var found: String? = null
+        try {
+            for (win in winList) {
+                if (found != null) break
+                val root = try {
+                    win.root
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                try {
+                    val rootPkg = root.packageName?.toString().orEmpty()
+                    if (rootPkg != packageName) {
+                        val candidate = findSelectedText(root, 0)
+                        if (candidate != null) {
+                            lastSelectionPackage = rootPkg
+                            found = candidate
+                        }
+                    }
+                } finally {
+                    recycleSafe(root)
+                }
+            }
+        } finally {
+            winList.forEach { recycleWindowSafe(it) }
+        }
+
+        if (found != null) return found
+
+        val activeRoot = try {
             rootInActiveWindow
         } catch (_: Exception) {
             null
         } ?: return null
 
         return try {
-            val rootPkg = root.packageName?.toString().orEmpty()
+            val rootPkg = activeRoot.packageName?.toString().orEmpty()
             if (rootPkg == packageName) return null
-            val found = findSelectedText(root, 0)
-            if (found != null) {
-                lastSelectionPackage = rootPkg
-            }
-            found
+            findSelectedText(activeRoot, 0)?.also { lastSelectionPackage = rootPkg }
         } finally {
-            recycleSafe(root)
+            recycleSafe(activeRoot)
+        }
+    }
+
+    private fun findSelectionToolbarPackage(): String? {
+        val winList = getSortedWindows()
+        var detectedPkg: String? = null
+        try {
+            for (win in winList) {
+                if (detectedPkg != null) break
+                val root = try {
+                    win.root
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                try {
+                    val rootPkg = root.packageName?.toString().orEmpty()
+                    if (rootPkg != packageName) {
+                        val copyNode = findCopyNode(root, 0)
+                        if (copyNode != null) {
+                            val hasCompanion = hasCompanionAction(root, 0)
+                            if (copyNode !== root) recycleSafe(copyNode)
+                            if (hasCompanion) {
+                                detectedPkg = rootPkg
+                            }
+                        }
+                    }
+                } finally {
+                    recycleSafe(root)
+                }
+            }
+        } finally {
+            winList.forEach { recycleWindowSafe(it) }
+        }
+        return detectedPkg
+    }
+
+    private fun clickCopyButtonInWindows(): Boolean {
+        val winList = getSortedWindows()
+        try {
+            // Сначала ищем кнопку «Копировать» именно рядом с пунктами меню выделения
+            for (requireCompanion in listOf(true, false)) {
+                for (win in winList) {
+                    val root = try {
+                        win.root
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    try {
+                        val rootPkg = root.packageName?.toString().orEmpty()
+                        if (rootPkg != packageName) {
+                            val copyNode = findCopyNode(root, 0)
+                            if (copyNode != null) {
+                                try {
+                                    val matches = !requireCompanion || hasCompanionAction(root, 0)
+                                    if (matches && clickNodeOrParent(copyNode)) {
+                                        return true
+                                    }
+                                } finally {
+                                    if (copyNode !== root) recycleSafe(copyNode)
+                                }
+                            }
+                        }
+                    } finally {
+                        recycleSafe(root)
+                    }
+                }
+            }
+        } finally {
+            winList.forEach { recycleWindowSafe(it) }
+        }
+
+        val activeRoot = try {
+            rootInActiveWindow
+        } catch (_: Exception) {
+            null
+        } ?: return false
+
+        return try {
+            if (activeRoot.packageName?.toString().orEmpty() == packageName) return false
+            val copyNode = findCopyNode(activeRoot, 0) ?: return false
+            try {
+                clickNodeOrParent(copyNode)
+            } finally {
+                if (copyNode !== activeRoot) recycleSafe(copyNode)
+            }
+        } finally {
+            recycleSafe(activeRoot)
         }
     }
 
@@ -201,6 +356,78 @@ class WordSelectionService : AccessibilityService() {
         return null
     }
 
+    private fun findCopyNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+        if (node == null || depth > 25) return null
+
+        val label = nodeLabel(node)
+        if (label == "копировать" || label == "copy") {
+            if (node.isVisibleToUser && !node.isEditable && isClickableNode(node)) {
+                return node
+            }
+        }
+
+        val count = node.childCount
+        for (i in 0 until count) {
+            val child = node.getChild(i) ?: continue
+            val found = findCopyNode(child, depth + 1)
+            if (found != null) {
+                if (found !== child) recycleSafe(child)
+                return found
+            }
+            recycleSafe(child)
+        }
+        return null
+    }
+
+    private fun hasCompanionAction(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+        if (node == null || depth > 25) return false
+
+        val label = nodeLabel(node)
+        if (label in COMPANION_LABELS && node.isVisibleToUser && !node.isEditable && isClickableNode(node)) {
+            return true
+        }
+
+        val count = node.childCount
+        for (i in 0 until count) {
+            val child = node.getChild(i) ?: continue
+            try {
+                if (hasCompanionAction(child, depth + 1)) return true
+            } finally {
+                recycleSafe(child)
+            }
+        }
+        return false
+    }
+
+    private fun nodeLabel(node: AccessibilityNodeInfo): String =
+        (node.text ?: node.contentDescription)?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+
+    private fun isClickableNode(node: AccessibilityNodeInfo): Boolean {
+        if (node.isClickable) return true
+        val parent = node.parent ?: return false
+        return try {
+            parent.isClickable
+        } finally {
+            recycleSafe(parent)
+        }
+    }
+
+    private fun clickNodeOrParent(start: AccessibilityNodeInfo): Boolean {
+        if (start.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        var current: AccessibilityNodeInfo? = start.parent
+        var hops = 0
+        while (current != null && hops < 3) {
+            val clicked = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val next = if (clicked) null else current.parent
+            recycleSafe(current)
+            if (clicked) return true
+            current = next
+            hops++
+        }
+        if (current != null) recycleSafe(current)
+        return false
+    }
+
     private fun extractFromEvent(event: AccessibilityEvent): String? {
         val from = event.fromIndex
         val to = event.toIndex
@@ -217,7 +444,7 @@ class WordSelectionService : AccessibilityService() {
     }
 
     private fun showButton(word: String) {
-        currentWord = word
+        if (word.isNotBlank()) currentWord = word
         handler.removeCallbacks(hideRunnable)
         handler.postDelayed(hideRunnable, AUTO_HIDE_MS)
 
@@ -236,9 +463,8 @@ class WordSelectionService : AccessibilityService() {
                 setColor(Color.parseColor("#1A73E8"))
             }
             setOnClickListener {
-                val wordToOpen = currentWord
-                openSaveDialog(wordToOpen)
-                handler.postDelayed({ hideButton() }, 200L)
+                val wordToOpen = currentWord.takeIf { it.isNotBlank() }
+                triggerSave(wordToOpen)
             }
         }
 
@@ -263,7 +489,7 @@ class WordSelectionService : AccessibilityService() {
             overlayView = null
             Toast.makeText(
                 this,
-                "Ошибка оверлея: ${e.javaClass.simpleName}: ${e.message}",
+                "Ошибка оверлея: ${e.javaClass.simpleName}",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -281,17 +507,22 @@ class WordSelectionService : AccessibilityService() {
         }
     }
 
-    private fun openSaveDialog(word: String) {
+    private fun openSaveDialog(word: String, readClipboard: Boolean) {
         val intent = Intent(this, SaveWordActivity::class.java).apply {
             action = Intent.ACTION_PROCESS_TEXT
             type = "text/plain"
             putExtra(Intent.EXTRA_PROCESS_TEXT, word)
+            putExtra(EXTRA_READ_CLIPBOARD, readClipboard)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
             startActivity(intent)
         } catch (e: Exception) {
-            Toast.makeText(this, "Не удалось открыть окно: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                "Не удалось открыть окно: ${e.javaClass.simpleName}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -299,6 +530,13 @@ class WordSelectionService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             @Suppress("DEPRECATION")
             node.recycle()
+        }
+    }
+
+    private fun recycleWindowSafe(window: AccessibilityWindowInfo) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            window.recycle()
         }
     }
 
@@ -310,12 +548,12 @@ class WordSelectionService : AccessibilityService() {
         ).toInt()
 
     override fun onInterrupt() {
-        handler.removeCallbacks(longClickCheckRunnable)
+        handler.removeCallbacks(toolbarCheckRunnable)
         hideButton()
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(longClickCheckRunnable)
+        handler.removeCallbacks(toolbarCheckRunnable)
         hideButton()
         super.onDestroy()
     }
@@ -324,6 +562,16 @@ class WordSelectionService : AccessibilityService() {
         const val EXTRA_READ_CLIPBOARD = "read_clipboard"
         private const val AUTO_HIDE_MS = 8000L
         private const val MAX_WORD_LENGTH = 120
-        // остальной код companion object...
+        private val COMPANION_LABELS = setOf(
+            "поделиться",
+            "share",
+            "выбрать всё",
+            "выбрать все",
+            "select all",
+            "перевести",
+            "translate",
+            "вырезать",
+            "cut"
+        )
     }
 }
