@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.toyonote"
+    namespace = "com.example.translatetonotes"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.toyonote"
+        applicationId = "com.example.translatetonotes"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
