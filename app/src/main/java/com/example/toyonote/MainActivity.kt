@@ -250,6 +250,13 @@ class MainActivity : Activity() {
             }
         }
 
+        val accessibilityBtn = Button(this).apply {
+            text = "Включить кнопку поверх Stepik"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+
         val hintText = TextView(this).apply {
             text = "После сохранения выделите слово в Stepik и нажмите «В Yonote» (при необходимости — внутри меню «⋮»)."
             textSize = 13f
