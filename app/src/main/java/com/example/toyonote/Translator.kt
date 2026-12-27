@@ -1,4 +1,4 @@
-package com.example.toyonote
+package com.example.translatetonotes
 
 import org.json.JSONArray
 import java.net.HttpURLConnection
