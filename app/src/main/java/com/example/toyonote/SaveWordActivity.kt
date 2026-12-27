@@ -63,6 +63,15 @@ class SaveWordActivity : Activity() {
         if (rawText.isNotEmpty()) {
             clipboardHandled = true
             showSaveDialog(rawText, cfg)
+        } else {
+            val waiting = TextView(this).apply {
+                text = "Чтение буфера обмена..."
+                setTextColor(android.graphics.Color.WHITE)
+                setBackgroundColor(android.graphics.Color.parseColor("#CC202124"))
+                setPadding(40, 28, 40, 28)
+                gravity = android.view.Gravity.CENTER
+            }
+            setContentView(waiting)
         }
     }
 
