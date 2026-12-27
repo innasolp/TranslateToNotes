@@ -270,6 +270,7 @@ class MainActivity : Activity() {
             setPadding(48, 48, 48, 48)
             addView(urlBox)
             addView(tokenBox)
+            addView(showTokenCb)      // <- добавлено
             addView(dbBox)
             addView(collectionBox)
             addView(orderBox)
@@ -278,7 +279,9 @@ class MainActivity : Activity() {
             addView(colPhonBox)
             addView(slBox)
             addView(tlBox)
+            addView(importBtn)        // <- добавлено
             addView(saveBtn)
+            addView(accessibilityBtn) // <- добавлено
             addView(hintText)
         }
 
