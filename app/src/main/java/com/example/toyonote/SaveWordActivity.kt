@@ -2,6 +2,7 @@ package com.example.translatetonotes
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
@@ -26,29 +27,8 @@ import java.util.concurrent.Executors
 class SaveWordActivity : Activity() {
 
     private val executor = Executors.newSingleThreadExecutor()
-
     private var clipboardHandled = false
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus || clipboardHandled) return
-        if (intent?.getBooleanExtra(WordSelectionService.EXTRA_READ_CLIPBOARD, false) != true) return
-    
-        clipboardHandled = true
-        val cm = getSystemService(android.content.ClipboardManager::class.java)
-        val clip = cm?.primaryClip
-        val text = if (clip != null && clip.itemCount > 0) {
-            clip.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
-        } else {
-            ""
-        }
-        if (text.isNotEmpty()) {
-            // Передайте text в тот же метод показа диалога/загрузки перевода, что и в onCreate
-        } else {
-            Toast.makeText(this, "Буфер обмена пуст", Toast.LENGTH_SHORT).show()
-            finish()
-        }
-    }
+    private lateinit var config: YonotePrefs.Config
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,7 +39,10 @@ class SaveWordActivity : Activity() {
             else -> null
         }?.toString()?.trim().orEmpty()
 
-        if (rawText.isEmpty()) {
+        val readClipboard =
+            intent?.getBooleanExtra(WordSelectionService.EXTRA_READ_CLIPBOARD, false) == true
+
+        if (rawText.isEmpty() && !readClipboard) {
             finish()
             return
         }
@@ -75,7 +58,38 @@ class SaveWordActivity : Activity() {
             finish()
             return
         }
+        config = cfg
 
+        if (rawText.isNotEmpty()) {
+            clipboardHandled = true
+            showSaveDialog(rawText, cfg)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || clipboardHandled || isFinishing || isDestroyed) return
+        if (intent?.getBooleanExtra(WordSelectionService.EXTRA_READ_CLIPBOARD, false) != true) return
+        if (!::config.isInitialized) return
+
+        clipboardHandled = true
+        val cm = getSystemService(ClipboardManager::class.java)
+        val clip = cm?.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) {
+            clip.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        } else {
+            ""
+        }
+
+        if (text.isNotEmpty()) {
+            showSaveDialog(text, config)
+        } else {
+            Toast.makeText(this, "Буфер обмена пуст", Toast.LENGTH_SHORT).show()
+            finish()
+        }
+    }
+
+    private fun showSaveDialog(rawText: String, cfg: YonotePrefs.Config) {
         val wordInput = EditText(this).apply {
             hint = "Word"
             setText(rawText)
