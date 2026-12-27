@@ -27,6 +27,29 @@ class SaveWordActivity : Activity() {
 
     private val executor = Executors.newSingleThreadExecutor()
 
+    private var clipboardHandled = false
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || clipboardHandled) return
+        if (intent?.getBooleanExtra(WordSelectionService.EXTRA_READ_CLIPBOARD, false) != true) return
+    
+        clipboardHandled = true
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        val clip = cm?.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) {
+            clip.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        } else {
+            ""
+        }
+        if (text.isNotEmpty()) {
+            // Передайте text в тот же метод показа диалога/загрузки перевода, что и в onCreate
+        } else {
+            Toast.makeText(this, "Буфер обмена пуст", Toast.LENGTH_SHORT).show()
+            finish()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
