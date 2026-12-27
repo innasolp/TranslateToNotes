@@ -321,7 +321,9 @@ class WordSelectionService : AccessibilityService() {
     }
 
     companion object {
+        const val EXTRA_READ_CLIPBOARD = "read_clipboard"
         private const val AUTO_HIDE_MS = 8000L
         private const val MAX_WORD_LENGTH = 120
+        // остальной код companion object...
     }
 }
