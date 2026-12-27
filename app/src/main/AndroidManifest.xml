@@ -5,7 +5,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="To Yonote"
+        android:label="TranslateToNotes"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
 
         <!-- Экран настроек (запускается с иконки приложения) -->
