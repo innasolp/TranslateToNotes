@@ -21,6 +21,7 @@
         <service
             android:name=".WordSelectionService"
             android:exported="true"
+            android:icon="@drawable/ic_launcher"
             android:label="To Yonote (кнопка выделения)"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
