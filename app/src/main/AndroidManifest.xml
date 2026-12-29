@@ -9,7 +9,7 @@
         android:label="TranslateToNotes"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
 
-        <!-- Экран настроек (запускается с иконки приложения) -->
+        <!-- Settings screen (launched from the app icon) -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -23,7 +23,7 @@
             android:name=".WordSelectionService"
             android:exported="true"
             android:icon="@drawable/ic_launcher"
-            android:label="To Yonote (кнопка выделения)"
+            android:label="To Yonote (selection button)"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -33,24 +33,24 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Диалог поверх Stepik для выделенного текста -->
+        <!-- Dialog over Stepik for the selected text -->
         <activity
             android:name=".SaveWordActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:label="В Yonote"
+            android:label="To Yonote"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
 
-            <!-- Основной пункт в контекстном меню выделения -->
+            <!-- Main item in the text selection context menu -->
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
 
-            <!-- Резервный пункт в меню «Поделиться», если какой-то блок Stepik скроет PROCESS_TEXT -->
+            <!-- Fallback item in the "Share" menu in case some Stepik block hides PROCESS_TEXT -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

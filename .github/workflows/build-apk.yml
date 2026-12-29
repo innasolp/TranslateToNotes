@@ -4,12 +4,12 @@ on:
   workflow_dispatch: 
      inputs:
       version_name:
-        description: "Полная версия (например, 1.2.0)"
+        description: "Full version (e.g. 1.2.0)"
         required: true
         default: "1.0.0"
         type: string
       version_code:
-        description: "Код сборки (целое число, должно расти; пусто = github.run_number)"
+        description: "Build code (integer, must increase; empty = github.run_number)"
         required: false
         default: "0"
         type: string

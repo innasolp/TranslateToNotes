@@ -50,7 +50,7 @@ class WordSelectionService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        Toast.makeText(this, "To Yonote: служба подключена", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "To Yonote: service connected", Toast.LENGTH_SHORT).show()
         registerShortcutButton()
     }
 
@@ -69,7 +69,7 @@ class WordSelectionService : AccessibilityService() {
         } catch (e: Exception) {
             Toast.makeText(
                 this,
-                "Ошибка кнопки Y: ${e.javaClass.simpleName}",
+                "Shortcut button error: ${e.javaClass.simpleName}",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -171,7 +171,7 @@ class WordSelectionService : AccessibilityService() {
 
         val clickedCopy = clickCopyButtonInWindows()
         if (clickedCopy) {
-            Toast.makeText(this, "Копирую и открываю...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Copying and opening...", Toast.LENGTH_SHORT).show()
             handler.postDelayed({
                 openSaveDialog("", readClipboard = true)
                 handler.postDelayed({ hideButton() }, 200L)
@@ -179,7 +179,7 @@ class WordSelectionService : AccessibilityService() {
         } else {
             Toast.makeText(
                 this,
-                "«Копировать» не найдено — читаю буфер",
+                "\"Copy\" not found — reading clipboard",
                 Toast.LENGTH_SHORT
             ).show()
             openSaveDialog("", readClipboard = true)
@@ -275,7 +275,7 @@ class WordSelectionService : AccessibilityService() {
     private fun clickCopyButtonInWindows(): Boolean {
         val winList = getSortedWindows()
         try {
-            // Сначала ищем кнопку «Копировать» именно рядом с пунктами меню выделения
+            // First, look for the "Copy" button right next to the selection menu items
             for (requireCompanion in listOf(true, false)) {
                 for (win in winList) {
                     val root = try {
@@ -489,7 +489,7 @@ class WordSelectionService : AccessibilityService() {
             overlayView = null
             Toast.makeText(
                 this,
-                "Ошибка оверлея: ${e.javaClass.simpleName}",
+                "Overlay error: ${e.javaClass.simpleName}",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -503,7 +503,7 @@ class WordSelectionService : AccessibilityService() {
         try {
             windowManager.removeView(view)
         } catch (_: Exception) {
-            // Окно уже могло быть удалено системой
+            // The window may have already been removed by the system
         }
     }
 
@@ -520,7 +520,7 @@ class WordSelectionService : AccessibilityService() {
         } catch (e: Exception) {
             Toast.makeText(
                 this,
-                "Не удалось открыть окно: ${e.javaClass.simpleName}",
+                "Failed to open window: ${e.javaClass.simpleName}",
                 Toast.LENGTH_LONG
             ).show()
         }

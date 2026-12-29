@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_desc">Показывает кнопку «+ Yonote» при выделении слова, чтобы сразу открыть окно сохранения в таблицу Yonote.</string>
+    <string name="accessibility_desc">Shows the "+ Yonote" button when a word is selected, so the save window for the Yonote table opens immediately.</string>
 </resources>

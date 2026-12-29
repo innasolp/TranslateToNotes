@@ -51,7 +51,7 @@ class SaveWordActivity : Activity() {
         if (!cfg.isReady) {
             Toast.makeText(
                 this,
-                "Сначала заполните настройки в приложении To Yonote",
+                "Please fill in the settings in the To Yonote app first",
                 Toast.LENGTH_LONG
             ).show()
             startActivity(Intent(this, MainActivity::class.java))
@@ -65,7 +65,7 @@ class SaveWordActivity : Activity() {
             showSaveDialog(rawText, cfg)
         } else {
             val waiting = TextView(this).apply {
-                text = "Чтение буфера обмена..."
+                text = "Reading clipboard..."
                 setTextColor(android.graphics.Color.WHITE)
                 setBackgroundColor(android.graphics.Color.parseColor("#CC202124"))
                 setPadding(40, 28, 40, 28)
@@ -93,7 +93,7 @@ class SaveWordActivity : Activity() {
         if (text.isNotEmpty()) {
             showSaveDialog(text, config)
         } else {
-            Toast.makeText(this, "Буфер обмена пуст", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
             finish()
         }
     }
@@ -104,12 +104,12 @@ class SaveWordActivity : Activity() {
             setText(rawText)
         }
         val translationInput = EditText(this).apply {
-            hint = "Translation (загрузка...)"
+            hint = "Translation (loading...)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             maxLines = 4
         }
         val variantsHint = TextView(this).apply {
-            text = "Варианты перевода:"
+            text = "Translation variants:"
             textSize = 12f
             setPadding(0, 8, 0, 0)
             visibility = View.GONE
@@ -138,10 +138,10 @@ class SaveWordActivity : Activity() {
         }
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Добавить в Yonote")
+            .setTitle("Add to Yonote")
             .setView(ScrollView(this).apply { addView(content) })
-            .setPositiveButton("Сохранить", null)
-            .setNegativeButton("Отмена") { _, _ -> finish() }
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel") { _, _ -> finish() }
             .setOnCancelListener { finish() }
             .create()
 
@@ -154,13 +154,13 @@ class SaveWordActivity : Activity() {
             val transcription = transcriptionInput.text.toString().trim()
 
             if (word.isEmpty()) {
-                statusText.text = "Поле Word не может быть пустым"
+                statusText.text = "The Word field cannot be empty"
                 return@setOnClickListener
             }
 
             saveBtn.isEnabled = false
-            saveBtn.text = "Сохранение..."
-            statusText.text = "Отправка в Yonote..."
+            saveBtn.text = "Saving..."
+            statusText.text = "Sending to Yonote..."
 
             executor.execute {
                 val (ok, info) = postToYonote(cfg, word, translation, transcription)
@@ -168,13 +168,13 @@ class SaveWordActivity : Activity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (ok) {
                         YonotePrefs.bumpTableOrder(this, cfg.nextTableOrder)
-                        Toast.makeText(this, "Сохранено в Yonote", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Saved to Yonote", Toast.LENGTH_SHORT).show()
                         dialog.dismiss()
                         finish()
                     } else {
                         statusText.text = info
                         saveBtn.isEnabled = true
-                        saveBtn.text = "Сохранить"
+                        saveBtn.text = "Save"
                     }
                 }
             }
@@ -189,7 +189,7 @@ class SaveWordActivity : Activity() {
                     translationInput.hint = if (variants.isNotEmpty()) {
                         "Translation"
                     } else {
-                        "Варианты не найдены — введите вручную"
+                        "No variants found — enter manually"
                     }
                     transcriptionInput.setText(transcription)
 
@@ -218,8 +218,8 @@ class SaveWordActivity : Activity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && dialog.isShowing) {
-                        translationInput.hint = "Не удалось загрузить перевод"
-                        statusText.text = "Ошибка перевода: ${e.message}"
+                        translationInput.hint = "Failed to load translation"
+                        statusText.text = "Translation error: ${e.message}"
                     }
                 }
             }
@@ -335,13 +335,13 @@ class SaveWordActivity : Activity() {
                 } catch (_: Exception) {
                     true
                 }
-                if (okFlag) true to "OK" else false to "Yonote вернул ошибку: ${body.take(180)}"
+                if (okFlag) true to "OK" else false to "Yonote returned an error: ${body.take(180)}"
             } else {
                 val errBody = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 false to "Yonote HTTP $code: ${errBody.take(180)}"
             }
         } catch (e: Exception) {
-            false to "Ошибка сети: ${e.message}"
+            false to "Network error: ${e.message}"
         } finally {
             conn?.disconnect()
         }

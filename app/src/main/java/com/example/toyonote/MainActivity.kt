@@ -124,11 +124,11 @@ class MainActivity : Activity() {
         val (tokenBox, tokenEt) = field(
             "API Token",
             current.token,
-            "Bearer токен",
+            "Bearer token",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         )
         val showTokenCb = CheckBox(this).apply {
-                text = "Показать токен"
+                text = "Show token"
                 setOnCheckedChangeListener { _, isChecked ->
                     val pos = tokenEt.selectionEnd.coerceAtLeast(0)
                     tokenEt.inputType = if (isChecked) {
@@ -151,7 +151,7 @@ class MainActivity : Activity() {
             YonotePrefs.DEFAULT_COLLECTION_ID
         )
         val (orderBox, orderEt) = field(
-            "Следующий tableOrder",
+            "Next tableOrder",
             current.nextTableOrder.toString(),
             YonotePrefs.DEFAULT_TABLE_ORDER.toString(),
             InputType.TYPE_CLASS_NUMBER
@@ -159,31 +159,31 @@ class MainActivity : Activity() {
         val (colWordBox, colWordEt) = field(
             "Column ID: Word",
             current.colWordId,
-            "UUID колонки Word"
+            "Word column UUID"
         )
         val (colTransBox, colTransEt) = field(
             "Column ID: Translation",
             current.colTranslationId,
-            "UUID колонки Translation"
+            "Translation column UUID"
         )
         val (colPhonBox, colPhonEt) = field(
             "Column ID: Transcription",
             current.colTranscriptionId,
-            "UUID колонки Transcription"
+            "Transcription column UUID"
         )
         val (slBox, slEt) = field(
-            "Исходный язык (sl)",
+            "Source language (sl)",
             current.sourceLang,
-            "auto или en"
+            "auto or en"
         )
         val (tlBox, tlEt) = field(
-            "Язык перевода (tl)",
+            "Target language (tl)",
             current.targetLang,
             "ru"
         )
 
         val importBtn = Button(this).apply {
-                        text = "Заполнить из JSON"
+                        text = "Fill from JSON"
                         setOnClickListener {
                             val jsonInput = EditText(this@MainActivity).apply {
                                 hint = """{"token":"...","colWordId":"...","colTranslationId":"...","colTranscriptionId":"..."}"""
@@ -191,9 +191,9 @@ class MainActivity : Activity() {
                                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                             }
                             AlertDialog.Builder(this@MainActivity)
-                                .setTitle("Вставьте JSON с настройками")
+                                .setTitle("Paste settings JSON")
                                 .setView(jsonInput)
-                                .setPositiveButton("Заполнить") { _, _ ->
+                                .setPositiveButton("Fill") { _, _ ->
                                     try {
                                         val json = JSONObject(jsonInput.text.toString().trim())
                                         if (!json.isNull("apiUrl")) urlEt.setText(json.optString("apiUrl"))
@@ -212,25 +212,25 @@ class MainActivity : Activity() {
                                         if (!json.isNull("tl")) tlEt.setText(json.optString("tl"))
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Поля заполнены — проверьте и нажмите «Сохранить настройки»",
+                                            "Fields filled — review and tap \"Save settings\"",
                                             Toast.LENGTH_LONG
                                         ).show()
                                     } catch (e: Exception) {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Некорректный JSON: ${e.message}",
+                                            "Invalid JSON: ${e.message}",
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }
                                 }
-                                .setNegativeButton("Отмена", null)
+                                .setNegativeButton("Cancel", null)
                                 .show()
                         }
                     }
 
 
         val saveBtn = Button(this).apply {
-            text = "Сохранить настройки"
+            text = "Save settings"
             setOnClickListener {
                 val fallbackOrder = YonotePrefs.load(this@MainActivity).nextTableOrder
                 val parsedOrder = orderEt.text.toString().trim().toIntOrNull() ?: fallbackOrder
@@ -248,19 +248,19 @@ class MainActivity : Activity() {
                 )
                 YonotePrefs.save(this@MainActivity, updated)
                 orderEt.setText(parsedOrder.toString())
-                Toast.makeText(this@MainActivity, "Настройки сохранены", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Settings saved", Toast.LENGTH_SHORT).show()
             }
         }
 
         val accessibilityBtn = Button(this).apply {
-            text = "Включить кнопку поверх Stepik"
+            text = "Enable the button over Stepik"
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
 
         val hintText = TextView(this).apply {
-            text = "После сохранения выделите слово в Stepik и нажмите «В Yonote» (при необходимости — внутри меню «⋮»)."
+            text = "After saving, select a word in Stepik and tap \"To Yonote\" (if needed, inside the \"⋮\" menu)."
             textSize = 13f
             setPadding(0, 28, 0, 0)
         }
@@ -270,7 +270,7 @@ class MainActivity : Activity() {
             setPadding(48, 48, 48, 48)
             addView(urlBox)
             addView(tokenBox)
-            addView(showTokenCb)      // <- добавлено
+            addView(showTokenCb)      // <- added
             addView(dbBox)
             addView(collectionBox)
             addView(orderBox)
@@ -279,9 +279,9 @@ class MainActivity : Activity() {
             addView(colPhonBox)
             addView(slBox)
             addView(tlBox)
-            addView(importBtn)        // <- добавлено
+            addView(importBtn)        // <- added
             addView(saveBtn)
-            addView(accessibilityBtn) // <- добавлено
+            addView(accessibilityBtn) // <- added
             addView(hintText)
         }
 
