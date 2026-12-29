@@ -235,14 +235,15 @@ class SaveWordActivity : Activity() {
     private fun buildAddRowOp(
         cfg: YonotePrefs.Config,
         rowId: String,
-        now: String
+        now: String,
+        title: String = ""
     ): JSONObject {
         val rowVal = JSONObject().apply {
             put("id", rowId)
             put("type", "row")
             put("collectionId", cfg.collectionId)
             put("parentDocumentId", cfg.databaseId)
-            put("title", "")
+            put("title", title)
             put("text", "")
             put("textLoaded", false)
             put("icon", JSONObject.NULL)
@@ -278,12 +279,19 @@ class SaveWordActivity : Activity() {
         }
     }
 
-    private fun buildCellUpdateOp(rowId: String, colId: String, value: String): JSONObject =
-        JSONObject().apply {
-            put("path", "rows.$rowId.values.$colId")
+    private fun buildCellUpdateOp(rowId: String, colId: String, value: String): JSONObject {
+        val normalizedId = colId.trim()
+        val path = if (normalizedId.equals("title", ignoreCase = true)) {
+            "rows.$rowId.title"
+        } else {
+            "rows.$rowId.values.$normalizedId"
+        }
+        return JSONObject().apply {
+            put("path", path)
             put("op", "update")
             put("val", value)
         }
+    }
 
     private fun buildTransactionPayload(
         cfg: YonotePrefs.Config,
@@ -293,8 +301,9 @@ class SaveWordActivity : Activity() {
         transcription: String
     ): String {
         val now = nowIsoUtc()
+        val isWordTitle = cfg.colWordId.trim().equals("title", ignoreCase = true)
         val ops = JSONArray().apply {
-            put(buildAddRowOp(cfg, rowId, now))
+            put(buildAddRowOp(cfg, rowId, now, title = if (isWordTitle) word else ""))
             put(buildCellUpdateOp(rowId, cfg.colWordId, word))
             put(buildCellUpdateOp(rowId, cfg.colTranslationId, translation))
             put(buildCellUpdateOp(rowId, cfg.colTranscriptionId, transcription))
