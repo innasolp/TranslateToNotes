@@ -20,6 +20,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 object YonotePrefs {
     private const val NAME = "yonote_prefs"
@@ -106,7 +109,14 @@ class MainActivity : Activity() {
         private const val STATE_ORDER_EDITED = "orderEdited"
         private const val STATE_JSON_DIALOG_OPEN = "jsonDialogOpen"
         private const val STATE_JSON_DRAFT = "jsonDraft"
+        private const val STATE_JSON_DRAFT_FILE = "jsonDraftFile"
         private const val REQUEST_PICK_JSON_FILE = 1001
+
+        // Cap the imported file size and keep large drafts out of the saved-state Bundle so a
+        // single draft cannot trigger a TransactionTooLargeException during recreation.
+        private const val MAX_JSON_IMPORT_CHARS = 512 * 1024
+        private const val MAX_BUNDLE_DRAFT_CHARS = 64 * 1024
+        private const val DRAFT_TEMP_FILE = "json_import_draft.tmp"
     }
 
     // Fields registered under stable keys so unsaved input survives recreation
@@ -121,6 +131,12 @@ class MainActivity : Activity() {
     // and onSaveInstanceState can reopen the dialog if recreated while picking a file.
     private var activeJsonDialog: AlertDialog? = null
     private var activeJsonInput: EditText? = null
+
+    // File reads run off the UI thread; track the in-flight task and a generation token so
+    // a superseded or post-dismissal result is never applied to the dialog.
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var pendingJsonRead: Future<*>? = null
+    private var jsonReadGeneration = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -399,7 +415,16 @@ class MainActivity : Activity() {
         )
 
         if (savedInstanceState?.getBoolean(STATE_JSON_DIALOG_OPEN) == true) {
-            showJsonImportDialog(savedInstanceState.getString(STATE_JSON_DRAFT).orEmpty())
+            val draftFile = File(cacheDir, DRAFT_TEMP_FILE)
+            val draft = if (savedInstanceState.getBoolean(STATE_JSON_DRAFT_FILE)) {
+                // Large drafts live in app-private temp storage; load and clean up.
+                runCatching { draftFile.readText() }.getOrDefault("").also {
+                    runCatching { draftFile.delete() }
+                }
+            } else {
+                savedInstanceState.getString(STATE_JSON_DRAFT).orEmpty()
+            }
+            showJsonImportDialog(draft)
         }
     }
 
@@ -442,31 +467,76 @@ class MainActivity : Activity() {
             return
         }
 
-        try {
-            val content = contentResolver.openInputStream(uri)
-                ?.bufferedReader(Charsets.UTF_8)
-                ?.use { it.readText() }
-                ?.removePrefix("\uFEFF")
-                ?: throw IllegalStateException("Unable to open file stream")
-
-            val input = activeJsonInput
-            if (input != null) {
-                input.setText(content)
-                input.setSelection(input.text.length)
-                Toast.makeText(this, "File loaded — tap \"Fill\"", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(
-                    this,
-                    "Import dialog closed — reopen it and select the file again",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        } catch (e: Exception) {
+        val input = activeJsonInput
+        if (input == null || activeJsonDialog?.isShowing != true) {
             Toast.makeText(
                 this,
-                "Error reading file: ${e.message}",
+                "Import dialog closed — reopen it and select the file again",
                 Toast.LENGTH_LONG
             ).show()
+            return
+        }
+
+        // Supersede any in-flight read, then open and read the file on a worker thread so a
+        // large document cannot block the UI thread.
+        pendingJsonRead?.cancel(true)
+        val generation = ++jsonReadGeneration
+        pendingJsonRead = ioExecutor.submit {
+            val result = runCatching { readJsonFileLimited(uri) }
+            runOnUiThread {
+                // Skip results that were superseded, arrived after the activity was gone,
+                // or whose dialog has since been closed/replaced.
+                if (generation != jsonReadGeneration) return@runOnUiThread
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (activeJsonInput !== input || activeJsonDialog?.isShowing != true) {
+                    Toast.makeText(
+                        this,
+                        "Import dialog closed — reopen it and select the file again",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@runOnUiThread
+                }
+                result.fold(
+                    onSuccess = { content ->
+                        input.setText(content)
+                        input.setSelection(input.text.length)
+                        Toast.makeText(
+                            this,
+                            "File loaded — tap \"Fill\"",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onFailure = { e ->
+                        Toast.makeText(
+                            this,
+                            "Error reading file: ${e.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                )
+            }
+        }
+    }
+
+    // Read a picked JSON file on a worker thread, refusing anything beyond a conservative
+    // size cap so a huge document cannot be pulled into memory or the saved-state Bundle.
+    private fun readJsonFileLimited(uri: Uri): String {
+        val stream = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Unable to open file stream")
+        return stream.bufferedReader(Charsets.UTF_8).use { reader ->
+            val sb = StringBuilder()
+            val buf = CharArray(8192)
+            while (true) {
+                val n = reader.read(buf)
+                if (n < 0) break
+                if (sb.length + n > MAX_JSON_IMPORT_CHARS) {
+                    throw IllegalStateException(
+                        "File is too large (limit $MAX_JSON_IMPORT_CHARS characters)"
+                    )
+                }
+                sb.append(buf, 0, n)
+            }
+            sb.toString().removePrefix("\uFEFF")
         }
     }
 
@@ -479,11 +549,27 @@ class MainActivity : Activity() {
         val dialogOpen = activeJsonDialog?.isShowing == true
         outState.putBoolean(STATE_JSON_DIALOG_OPEN, dialogOpen)
         if (dialogOpen) {
-            outState.putString(STATE_JSON_DRAFT, activeJsonInput?.text?.toString().orEmpty())
+            val draft = activeJsonInput?.text?.toString().orEmpty()
+            if (draft.length <= MAX_BUNDLE_DRAFT_CHARS) {
+                outState.putString(STATE_JSON_DRAFT, draft)
+            } else {
+                // Keep the Bundle small: persist large drafts to app-private temp storage and
+                // store only a reference flag instead of the whole string.
+                val stored = runCatching {
+                    File(cacheDir, DRAFT_TEMP_FILE).writeText(draft)
+                }.isSuccess
+                if (stored) {
+                    outState.putBoolean(STATE_JSON_DRAFT_FILE, true)
+                } else {
+                    outState.putString(STATE_JSON_DRAFT, draft.take(MAX_BUNDLE_DRAFT_CHARS))
+                }
+            }
         }
     }
 
     override fun onDestroy() {
+        pendingJsonRead?.cancel(true)
+        ioExecutor.shutdownNow()
         activeJsonDialog?.dismiss()
         activeJsonDialog = null
         activeJsonInput = null
