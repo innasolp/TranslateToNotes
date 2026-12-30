@@ -164,10 +164,14 @@ class SaveWordActivity : Activity() {
 
             executor.execute {
                 val (ok, info) = postToYonote(cfg, word, translation, transcription)
+                if (ok) {
+                    // Persist the successful save order before the lifecycle guard so a
+                    // closed activity still advances the order and avoids duplicate tableOrder.
+                    YonotePrefs.bumpTableOrder(this, cfg.nextTableOrder)
+                }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (ok) {
-                        YonotePrefs.bumpTableOrder(this, cfg.nextTableOrder)
                         Toast.makeText(this, "Saved to Yonote", Toast.LENGTH_SHORT).show()
                         dialog.dismiss()
                         finish()

@@ -8,7 +8,9 @@ import org.json.JSONObject
 import android.app.Activity
 import android.content.Context
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -156,6 +158,16 @@ class MainActivity : Activity() {
             YonotePrefs.DEFAULT_TABLE_ORDER.toString(),
             InputType.TYPE_CLASS_NUMBER
         )
+        // Track explicit user edits to the order field so that saving other settings
+        // cannot overwrite a newer stored order (bumped by SaveWordActivity).
+        var orderFieldEdited = false
+        orderEt.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                orderFieldEdited = true
+            }
+        })
         val (colWordBox, colWordEt) = field(
             "Column ID: Word",
             current.colWordId,
@@ -232,8 +244,14 @@ class MainActivity : Activity() {
         val saveBtn = Button(this).apply {
             text = "Save settings"
             setOnClickListener {
-                val fallbackOrder = YonotePrefs.load(this@MainActivity).nextTableOrder
-                val parsedOrder = orderEt.text.toString().trim().toIntOrNull() ?: fallbackOrder
+                val storedOrder = YonotePrefs.load(this@MainActivity).nextTableOrder
+                // Use the field value only after an explicit user edit; otherwise keep the
+                // latest stored order so saving other settings can't revert a newer bump.
+                val parsedOrder = if (orderFieldEdited) {
+                    orderEt.text.toString().trim().toIntOrNull() ?: storedOrder
+                } else {
+                    storedOrder
+                }
                 val updated = YonotePrefs.Config(
                     apiUrl = urlEt.text.toString(),
                     token = tokenEt.text.toString(),
@@ -248,6 +266,7 @@ class MainActivity : Activity() {
                 )
                 YonotePrefs.save(this@MainActivity, updated)
                 orderEt.setText(parsedOrder.toString())
+                orderFieldEdited = false
                 Toast.makeText(this@MainActivity, "Settings saved", Toast.LENGTH_SHORT).show()
             }
         }

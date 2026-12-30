@@ -26,7 +26,7 @@ When the **Add to Yonote** dialog opens, the app fetches translation options (vi
    - If you are confident the APK is safe and believe the warning is a false positive, file a [Play Protect appeal](https://support.google.com/googleplay/android-developer/contact/protectappeals) (see also [Google's Play Protect guidance](https://support.google.com/googleplay/answer/2812853)).
 3. After installation completes, tap **Open** to confirm that the settings screen launches properly.
 
-> **Important when updating:** If a persistent signing key (`DEBUG_KEYSTORE_BASE64`) is not configured in GitHub Actions, each new build is signed with a new key. If you see **"App not installed"**, completely uninstall the older copy first (check work profiles or Second Space as well) and install the fresh APK—you will need to re-import your settings from JSON afterward.
+> **Important when updating:** The current GitHub Actions workflow (**Build Android APK**) does not support a persistent signing key (such as `DEBUG_KEYSTORE_BASE64`)—it always signs the APK with an automatically generated, non-persistent debug keystore, so every build has a new key. If you see **"App not installed"**, completely uninstall the older copy first (check work profiles or Second Space as well) and install the fresh APK—you will need to re-import your settings from JSON afterward.
 
 ---
 

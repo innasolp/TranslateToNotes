@@ -444,7 +444,7 @@ class WordSelectionService : AccessibilityService() {
     }
 
     private fun showButton(word: String) {
-        if (word.isNotBlank()) currentWord = word
+        currentWord = word
         handler.removeCallbacks(hideRunnable)
         handler.postDelayed(hideRunnable, AUTO_HIDE_MS)
 
