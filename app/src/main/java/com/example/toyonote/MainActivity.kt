@@ -1,22 +1,25 @@
 package com.example.translatetonotes
 
-import android.content.Intent
-import android.provider.Settings
-import android.app.AlertDialog
-import android.widget.CheckBox
-import org.json.JSONObject
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.Gravity
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 
 object YonotePrefs {
     private const val NAME = "yonote_prefs"
@@ -101,6 +104,9 @@ class MainActivity : Activity() {
     companion object {
         private const val STATE_FIELDS = "fields"
         private const val STATE_ORDER_EDITED = "orderEdited"
+        private const val STATE_JSON_DIALOG_OPEN = "jsonDialogOpen"
+        private const val STATE_JSON_DRAFT = "jsonDraft"
+        private const val REQUEST_PICK_JSON_FILE = 1001
     }
 
     // Fields registered under stable keys so unsaved input survives recreation
@@ -110,6 +116,11 @@ class MainActivity : Activity() {
     // Track explicit user edits to the order field so that saving other settings
     // cannot overwrite a newer stored order (bumped by SaveWordActivity).
     private var orderFieldEdited = false
+
+    // Active JSON import dialog references so onActivityResult can populate the field
+    // and onSaveInstanceState can reopen the dialog if recreated while picking a file.
+    private var activeJsonDialog: AlertDialog? = null
+    private var activeJsonInput: EditText? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -154,18 +165,18 @@ class MainActivity : Activity() {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         )
         val showTokenCb = CheckBox(this).apply {
-                text = "Show token"
-                setOnCheckedChangeListener { _, isChecked ->
-                    val pos = tokenEt.selectionEnd.coerceAtLeast(0)
-                    tokenEt.inputType = if (isChecked) {
-                        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                    } else {
-                        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                    }
-                    tokenEt.setSelection(pos.coerceAtMost(tokenEt.text.length))
+            text = "Show token"
+            setOnCheckedChangeListener { _, isChecked ->
+                val pos = tokenEt.selectionEnd.coerceAtLeast(0)
+                tokenEt.inputType = if (isChecked) {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                } else {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 }
-            }      
-        
+                tokenEt.setSelection(pos.coerceAtMost(tokenEt.text.length))
+            }
+        }
+
         val (dbBox, dbEt) = field(
             "Database ID (common)",
             current.databaseId,
@@ -237,52 +248,86 @@ class MainActivity : Activity() {
             }
         })
 
-        val importBtn = Button(this).apply {
-                        text = "Fill from JSON"
-                        setOnClickListener {
-                            val jsonInput = EditText(this@MainActivity).apply {
-                                hint = """{"token":"...","colWordId":"...","colTranslationId":"...","colTranscriptionId":"..."}"""
-                                minLines = 5
-                                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                            }
-                            AlertDialog.Builder(this@MainActivity)
-                                .setTitle("Paste settings JSON")
-                                .setView(jsonInput)
-                                .setPositiveButton("Fill") { _, _ ->
-                                    try {
-                                        val json = JSONObject(jsonInput.text.toString().trim())
-                                        if (!json.isNull("apiUrl")) urlEt.setText(json.optString("apiUrl"))
-                                        if (!json.isNull("token")) tokenEt.setText(json.optString("token"))
-                                        if (!json.isNull("databaseId")) dbEt.setText(json.optString("databaseId"))
-                                        if (!json.isNull("collectionId")) collectionEt.setText(json.optString("collectionId"))
-                                        if (!json.isNull("tableOrder")) {
-                                            json.optString("tableOrder").trim().toIntOrNull()?.let {
-                                                orderEt.setText(it.toString())
-                                            }
-                                        }
-                                        if (!json.isNull("colWordId")) colWordEt.setText(json.optString("colWordId"))
-                                        if (!json.isNull("colTranslationId")) colTransEt.setText(json.optString("colTranslationId"))
-                                        if (!json.isNull("colTranscriptionId")) colPhonEt.setText(json.optString("colTranscriptionId"))
-                                        if (!json.isNull("sl")) slEt.setText(json.optString("sl"))
-                                        if (!json.isNull("tl")) tlEt.setText(json.optString("tl"))
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            "Fields filled — review and tap \"Save settings\"",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    } catch (e: Exception) {
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            "Invalid JSON: ${e.message}",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                }
-                                .setNegativeButton("Cancel", null)
-                                .show()
-                        }
-                    }
+        fun showJsonImportDialog(initialText: String = "") {
+            activeJsonDialog?.dismiss()
 
+            val jsonInput = EditText(this@MainActivity).apply {
+                hint = """{"token":"...","colWordId":"...","colTranslationId":"...","colTranscriptionId":"..."}"""
+                minLines = 5
+                maxLines = 12
+                gravity = Gravity.TOP or Gravity.START
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                if (initialText.isNotEmpty()) {
+                    setText(initialText)
+                    setSelection(text.length)
+                }
+            }
+            val fromFileBtn = Button(this@MainActivity).apply {
+                text = "From file"
+                setOnClickListener {
+                    activeJsonInput = jsonInput
+                    openJsonFilePicker()
+                }
+            }
+            val dialogContent = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(48, 24, 48, 8)
+                addView(fromFileBtn)
+                addView(jsonInput)
+            }
+
+            val dialog = AlertDialog.Builder(this@MainActivity)
+                .setTitle("Paste settings JSON")
+                .setView(dialogContent)
+                .setPositiveButton("Fill") { _, _ ->
+                    try {
+                        val raw = jsonInput.text.toString().removePrefix("\uFEFF").trim()
+                        val json = JSONObject(raw)
+                        if (!json.isNull("apiUrl")) urlEt.setText(json.optString("apiUrl"))
+                        if (!json.isNull("token")) tokenEt.setText(json.optString("token"))
+                        if (!json.isNull("databaseId")) dbEt.setText(json.optString("databaseId"))
+                        if (!json.isNull("collectionId")) collectionEt.setText(json.optString("collectionId"))
+                        if (!json.isNull("tableOrder")) {
+                            json.optString("tableOrder").trim().toIntOrNull()?.let {
+                                orderEt.setText(it.toString())
+                            }
+                        }
+                        if (!json.isNull("colWordId")) colWordEt.setText(json.optString("colWordId"))
+                        if (!json.isNull("colTranslationId")) colTransEt.setText(json.optString("colTranslationId"))
+                        if (!json.isNull("colTranscriptionId")) colPhonEt.setText(json.optString("colTranscriptionId"))
+                        if (!json.isNull("sl")) slEt.setText(json.optString("sl"))
+                        if (!json.isNull("tl")) tlEt.setText(json.optString("tl"))
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Fields filled — review and tap \"Save settings\"",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Invalid JSON: ${e.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .setOnDismissListener {
+                    if (activeJsonInput === jsonInput) {
+                        activeJsonInput = null
+                        activeJsonDialog = null
+                    }
+                }
+                .create()
+
+            activeJsonDialog = dialog
+            activeJsonInput = jsonInput
+            dialog.show()
+        }
+
+        val importBtn = Button(this).apply {
+            text = "Fill from JSON"
+            setOnClickListener { showJsonImportDialog() }
+        }
 
         val saveBtn = Button(this).apply {
             text = "Save settings"
@@ -331,7 +376,7 @@ class MainActivity : Activity() {
             setPadding(48, 48, 48, 48)
             addView(urlBox)
             addView(tokenBox)
-            addView(showTokenCb)      // <- added
+            addView(showTokenCb)
             addView(dbBox)
             addView(collectionBox)
             addView(orderBox)
@@ -340,9 +385,9 @@ class MainActivity : Activity() {
             addView(colPhonBox)
             addView(slBox)
             addView(tlBox)
-            addView(importBtn)        // <- added
+            addView(importBtn)
             addView(saveBtn)
-            addView(accessibilityBtn) // <- added
+            addView(accessibilityBtn)
             addView(hintText)
         }
 
@@ -352,6 +397,77 @@ class MainActivity : Activity() {
                 addView(root)
             }
         )
+
+        if (savedInstanceState?.getBoolean(STATE_JSON_DIALOG_OPEN) == true) {
+            showJsonImportDialog(savedInstanceState.getString(STATE_JSON_DRAFT).orEmpty())
+        }
+    }
+
+    private fun openJsonFilePicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_PICK_JSON_FILE)
+        } catch (_: ActivityNotFoundException) {
+            val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(
+                    Intent.createChooser(fallback, "Select a JSON file"),
+                    REQUEST_PICK_JSON_FILE
+                )
+            } catch (ex: Exception) {
+                Toast.makeText(
+                    this,
+                    "Unable to open file picker: ${ex.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PICK_JSON_FILE || resultCode != RESULT_OK) return
+
+        val uri: Uri = data?.data ?: run {
+            Toast.makeText(this, "No file selected", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        try {
+            val content = contentResolver.openInputStream(uri)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+                ?.removePrefix("\uFEFF")
+                ?: throw IllegalStateException("Unable to open file stream")
+
+            val input = activeJsonInput
+            if (input != null) {
+                input.setText(content)
+                input.setSelection(input.text.length)
+                Toast.makeText(this, "File loaded — tap \"Fill\"", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Import dialog closed — reopen it and select the file again",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Error reading file: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -360,5 +476,17 @@ class MainActivity : Activity() {
         fields.forEach { (key, et) -> saved.putString(key, et.text.toString()) }
         outState.putBundle(STATE_FIELDS, saved)
         outState.putBoolean(STATE_ORDER_EDITED, orderFieldEdited)
+        val dialogOpen = activeJsonDialog?.isShowing == true
+        outState.putBoolean(STATE_JSON_DIALOG_OPEN, dialogOpen)
+        if (dialogOpen) {
+            outState.putString(STATE_JSON_DRAFT, activeJsonInput?.text?.toString().orEmpty())
+        }
+    }
+
+    override fun onDestroy() {
+        activeJsonDialog?.dismiss()
+        activeJsonDialog = null
+        activeJsonInput = null
+        super.onDestroy()
     }
 }
