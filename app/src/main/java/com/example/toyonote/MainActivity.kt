@@ -134,6 +134,12 @@ class MainActivity : Activity() {
         // concurrently running instance's saved state still references, so the stale sweep only
         // runs when this is the sole live instance. Touched only on the main thread.
         private var liveInstanceCount = 0
+
+        // Names of draft files written for a saved state that can still be restored. The stale
+        // sweep must not delete these even when their owning instance is no longer live (e.g. the
+        // system destroyed it while its saved state awaits recreation), so the names are tracked
+        // process-wide and cleared only when the file is consumed or discarded. Main-thread only.
+        private val referencedDraftFiles = mutableSetOf<String>()
     }
 
     // Fields registered under stable keys so unsaved input survives recreation
@@ -458,17 +464,33 @@ class MainActivity : Activity() {
 
         if (savedInstanceState?.getBoolean(STATE_JSON_DIALOG_OPEN) == true) {
             val draftFileName = savedInstanceState.getString(STATE_JSON_DRAFT_FILE_NAME)
+            var draftReadFailed = false
             val draft = if (draftFileName != null) {
                 // Large drafts live in durable app-private storage under a snapshot-unique name;
-                // load exactly the file this snapshot owns, then clean it up.
+                // load exactly the file this snapshot owns, then clean it up. The file is consumed
+                // exactly once, so it leaves the referenced set and is deleted whether or not the
+                // read succeeded.
                 val draftFile = File(filesDir, draftFileName)
-                runCatching { draftFile.readText() }.getOrDefault("").also {
-                    runCatching { draftFile.delete() }
+                referencedDraftFiles.remove(draftFileName)
+                val read = runCatching { draftFile.readText() }
+                runCatching { draftFile.delete() }
+                read.getOrElse {
+                    // The file this saved state references is gone or unreadable; warn instead of
+                    // silently reopening an empty draft the user could mistake for their import.
+                    draftReadFailed = true
+                    ""
                 }
             } else {
                 savedInstanceState.getString(STATE_JSON_DRAFT).orEmpty()
             }
             showJsonImportDialog(draft)
+            if (draftReadFailed) {
+                Toast.makeText(
+                    this,
+                    "Couldn't read the saved JSON draft — reload it with \"From file\"",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             // The previous snapshot could not persist the large draft losslessly; the dialog is
             // reopened empty and the user is told to reload it rather than silently receiving
             // truncated content.
@@ -490,9 +512,10 @@ class MainActivity : Activity() {
                 ).show()
             }
         } else {
-            // No saved state references a draft (fresh launch, or a state that kept the draft in
-            // the Bundle); remove any leftover files from a previous session - but only when this
-            // is the sole live instance. A concurrently running instance's saved state may still
+            // No saved state references a draft (fresh launch, or a state whose dialog was not
+            // open); remove leftover files from a previous session - but only when this is the sole
+            // live instance, and never one a saved state can still restore. A concurrently running
+            // instance's saved state, or a destroyed instance's state awaiting recreation, may still
             // reference a large-draft file, which this fresh instance must not delete.
             if (liveInstanceCount == 1) {
                 deleteStaleDraftFiles()
@@ -509,7 +532,10 @@ class MainActivity : Activity() {
 
     // Delete only the draft file this instance wrote for its latest snapshot.
     private fun discardOwnedDraftFile() {
-        ownedDraftFile?.let { runCatching { it.delete() } }
+        ownedDraftFile?.let {
+            referencedDraftFiles.remove(it.name)
+            runCatching { it.delete() }
+        }
         ownedDraftFile = null
     }
 
@@ -517,7 +543,9 @@ class MainActivity : Activity() {
     private fun deleteStaleDraftFiles() {
         runCatching {
             filesDir.listFiles { f ->
-                f.name.startsWith(DRAFT_FILE_PREFIX) && f.name.endsWith(DRAFT_FILE_SUFFIX)
+                f.name.startsWith(DRAFT_FILE_PREFIX) &&
+                    f.name.endsWith(DRAFT_FILE_SUFFIX) &&
+                    f.name !in referencedDraftFiles
             }?.forEach { runCatching { it.delete() } }
         }
     }
@@ -666,6 +694,7 @@ class MainActivity : Activity() {
                     // This snapshot supersedes the previous one, whose file is now unreferenced.
                     discardOwnedDraftFile()
                     ownedDraftFile = file
+                    referencedDraftFiles.add(file.name)
                     outState.putString(STATE_JSON_DRAFT_FILE_NAME, file.name)
                 } else {
                     // Lossless persistence failed and the draft is too large for the Bundle. Do not
