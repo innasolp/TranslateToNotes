@@ -164,6 +164,11 @@ class SaveWordActivity : Activity() {
 
         dialog.show()
 
+        // Generate the row ID once per dialog. Retries after an uncertain result
+        // (e.g. a timeout) reuse this same ID, so a save that actually committed
+        // server-side is not duplicated by a second "add" targeting a new row.
+        val rowId = UUID.randomUUID().toString()
+
         val saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         saveBtn.setOnClickListener {
             val word = wordInput.text.toString().trim()
@@ -180,7 +185,7 @@ class SaveWordActivity : Activity() {
             statusText.text = "Sending to Yonote..."
 
             pendingSave = executor.submit {
-                val (ok, info) = postToYonote(cfg, word, translation, transcription)
+                val (ok, info) = postToYonote(cfg, rowId, word, translation, transcription)
                 if (ok) {
                     // Persist the successful save order before the lifecycle guard so a
                     // closed activity still advances the order and avoids duplicate tableOrder.
@@ -340,13 +345,13 @@ class SaveWordActivity : Activity() {
 
     private fun postToYonote(
         cfg: YonotePrefs.Config,
+        rowId: String,
         word: String,
         translation: String,
         transcription: String
     ): Pair<Boolean, String> {
         var conn: HttpURLConnection? = null
         return try {
-            val rowId = UUID.randomUUID().toString()
             val payload = buildTransactionPayload(cfg, rowId, word, translation, transcription)
 
             conn = (URL(cfg.apiUrl).openConnection() as HttpURLConnection).apply {

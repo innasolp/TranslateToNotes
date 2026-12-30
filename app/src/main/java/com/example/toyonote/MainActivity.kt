@@ -49,7 +49,7 @@ object YonotePrefs {
             .putString("db_id", cfg.databaseId.trim())
             .putString("collection_id", cfg.collectionId.trim())
             .putString("col_word_id", cfg.colWordId.trim())
-            .putString("col_translation_id", cfg.colTranscriptionId.trim())
+            .putString("col_translation_id", cfg.colTranslationId.trim())
             .putString("col_transcription_id", cfg.colTranscriptionId.trim())
             .putString("sl", cfg.sourceLang.trim().ifBlank { "auto" })
             .putString("tl", cfg.targetLang.trim().ifBlank { "ru" })

@@ -66,13 +66,23 @@ On first launch, open **To Yonote** and fill in the fields manually **or** tap *
 | `databaseId` | `Database ID (common)` | Yes | UUID of the target table/database in Yonote. |
 | `collectionId` | `Collection ID` | Yes | UUID of the collection containing the table. |
 | `tableOrder` | `Next tableOrder` | No | Integer sort order for the next row added (auto-increments by 1 after each successful save). |
-| `colWordId` | `Column ID: Word` | Yes | UUID of the column for the source word or phrase. |
+| `colWordId` | `Column ID: Word` | Yes | UUID of the column for the source word or phrase **or** the literal `title` to write the word into the row title. |
 | `colTranslationId` | `Column ID: Translation` | Yes | UUID of the column for the translation. |
 | `colTranscriptionId` | `Column ID: Transcription` | Yes | UUID of the column for the phonetic transcription. |
 | `sl` | `Source language (sl)` | No | Source language code (defaults to `auto`; e.g., `en`). |
 | `tl` | `Target language (tl)` | No | Target translation language code (defaults to `ru`). |
 
 > You can pass a partial JSON object—omitted keys will leave existing or default values unchanged. You can find `databaseId`, `collectionId`, and the column UUIDs by inspecting a row-save request to `/api/v2/database/transaction` in your browser's developer tools or via the Yonote API.
+
+**Example: writing the word into the row title.** If you set `colWordId` to the literal `title` (case-insensitive), the source word is written into the row title (`title`) instead of a separate column. `colTranslationId` and `colTranscriptionId` still take column UUIDs:
+
+```json
+{
+  "colWordId": "title",
+  "colTranslationId": "00000000-0000-0000-0000-000000000000",
+  "colTranscriptionId": "00000000-0000-0000-0000-000000000000"
+}
+```
 
 ---
 

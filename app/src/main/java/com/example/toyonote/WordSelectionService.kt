@@ -35,10 +35,23 @@ class WordSelectionService : AccessibilityService() {
 
     private val hideRunnable = Runnable { hideButton() }
 
+    private val openSaveRunnable = Runnable {
+        openSaveDialog("", readClipboard = true)
+        handler.postDelayed({ hideButton() }, 200L)
+    }
+
     private val toolbarCheckRunnable = Runnable {
         val selected = findSelectedTextFromWindows()
         if (selected != null) {
             showButton(selected)
+            return@Runnable
+        }
+        // Never surface the toolbar fallback while the focused or
+        // selection-owning field is editable. An editable selection already
+        // hides the overlay, and a queued check must not resurrect it over the
+        // editable field.
+        if (isFocusedFieldEditable()) {
+            hideButton()
             return@Runnable
         }
         val toolbarPkg = findSelectionToolbarPackage()
@@ -136,6 +149,9 @@ class WordSelectionService : AccessibilityService() {
         }
 
         if (nodeIsEditable) {
+            // Drop any pending toolbar fallback check so it cannot re-show the
+            // overlay after this editable branch hides it.
+            handler.removeCallbacks(toolbarCheckRunnable)
             hideButton()
             return
         }
@@ -162,6 +178,24 @@ class WordSelectionService : AccessibilityService() {
         }
     }
 
+    /**
+     * Reports whether the currently focused input field is editable or a
+     * password field. The toolbar fallback must be suppressed in that case, so
+     * a delayed check cannot re-show the overlay over an editable selection.
+     */
+    private fun isFocusedFieldEditable(): Boolean {
+        val focused = try {
+            findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        return try {
+            focused.isEditable || focused.isPassword
+        } finally {
+            recycleSafe(focused)
+        }
+    }
+
     private fun triggerSave(directWord: String?) {
         if (!directWord.isNullOrBlank()) {
             openSaveDialog(directWord, readClipboard = false)
@@ -172,10 +206,7 @@ class WordSelectionService : AccessibilityService() {
         val clickedCopy = clickCopyButtonInWindows()
         if (clickedCopy) {
             Toast.makeText(this, "Copying and opening...", Toast.LENGTH_SHORT).show()
-            handler.postDelayed({
-                openSaveDialog("", readClipboard = true)
-                handler.postDelayed({ hideButton() }, 200L)
-            }, 250L)
+            handler.postDelayed(openSaveRunnable, 250L)
         } else {
             Toast.makeText(
                 this,
@@ -253,11 +284,9 @@ class WordSelectionService : AccessibilityService() {
                 try {
                     val rootPkg = root.packageName?.toString().orEmpty()
                     if (rootPkg == packageName) continue
-                    val copyNode = findCopyNode(root, 0) ?: continue
+                    val copyNode = findToolbarCopyNode(root, 0) ?: continue
                     try {
-                        if (isSelectionToolbarCopy(copyNode)) {
-                            detectedPkg = rootPkg
-                        }
+                        detectedPkg = rootPkg
                     } finally {
                         if (copyNode !== root) recycleSafe(copyNode)
                     }
@@ -287,9 +316,9 @@ class WordSelectionService : AccessibilityService() {
                     // toolbar. A standalone Copy control elsewhere on the page is
                     // never clicked, otherwise unrelated text ends up on the
                     // clipboard and is shown in SaveWordActivity.
-                    val copyNode = findCopyNode(root, 0) ?: continue
+                    val copyNode = findToolbarCopyNode(root, 0) ?: continue
                     try {
-                        if (isSelectionToolbarCopy(copyNode) && clickNodeOrParent(copyNode)) {
+                        if (clickNodeOrParent(copyNode)) {
                             return true
                         }
                     } finally {
@@ -335,20 +364,32 @@ class WordSelectionService : AccessibilityService() {
         return null
     }
 
-    private fun findCopyNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+    private fun isCopyControl(node: AccessibilityNodeInfo): Boolean {
+        val label = nodeLabel(node)
+        return (label == "копировать" || label == "copy") &&
+            node.isVisibleToUser && !node.isEditable && isClickableNode(node)
+    }
+
+    /**
+     * Finds the first "Copy" control in [node]'s subtree that belongs to a
+     * text-selection toolbar. Every Copy candidate is evaluated, so an unrelated
+     * page Copy control that precedes the toolbar Copy in traversal order neither
+     * hides the legitimate one nor gets clicked itself.
+     */
+    private fun findToolbarCopyNode(
+        node: AccessibilityNodeInfo?,
+        depth: Int
+    ): AccessibilityNodeInfo? {
         if (node == null || depth > 25) return null
 
-        val label = nodeLabel(node)
-        if (label == "копировать" || label == "copy") {
-            if (node.isVisibleToUser && !node.isEditable && isClickableNode(node)) {
-                return node
-            }
+        if (isCopyControl(node) && isSelectionToolbarCopy(node)) {
+            return node
         }
 
         val count = node.childCount
         for (i in 0 until count) {
             val child = node.getChild(i) ?: continue
-            val found = findCopyNode(child, depth + 1)
+            val found = findToolbarCopyNode(child, depth + 1)
             if (found != null) {
                 if (found !== child) recycleSafe(child)
                 return found
@@ -379,26 +420,61 @@ class WordSelectionService : AccessibilityService() {
     }
 
     /**
-     * A "Copy" control belongs to a text-selection toolbar only when a nearby
-     * ancestor container also holds a companion action (Share, Select all,
-     * Translate, Cut, ...). The companion must live inside the same toolbar, so a
-     * standalone page Copy control paired with an unrelated Share control
-     * elsewhere in the window is rejected. The search climbs a small, bounded
-     * number of ancestor levels so nested toolbar layouts are still supported.
+     * A "Copy" control belongs to a text-selection toolbar only when the closest
+     * ancestor container that also holds a companion action (Share, Select all,
+     * Translate, Cut, ...) is a small, toolbar-sized container. Requiring that
+     * container to be compact is what scopes the companion to the same toolbar:
+     * an unrelated page Copy control paired with a Share control elsewhere in the
+     * window share only a large page root, which is rejected. The search climbs a
+     * small, bounded number of ancestor levels so nested toolbar layouts are still
+     * supported.
      */
     private fun isSelectionToolbarCopy(copyNode: AccessibilityNodeInfo): Boolean {
         var container: AccessibilityNodeInfo? = copyNode.parent
         var hops = 0
         while (container != null && hops < TOOLBAR_MAX_ANCESTOR_HOPS) {
-            val hasCompanion = hasCompanionAction(container, 0)
-            val parent = if (hasCompanion) null else container.parent
+            val isToolbar = isCompactSubtree(container, TOOLBAR_MAX_NODES) &&
+                hasCompanionAction(container, 0)
+            val parent = if (isToolbar) null else container.parent
             recycleSafe(container)
-            if (hasCompanion) return true
+            if (isToolbar) return true
             container = parent
             hops++
         }
         if (container != null) recycleSafe(container)
         return false
+    }
+
+    /**
+     * Returns true when [node]'s subtree contains at most [limit] accessibility
+     * nodes. A text-selection toolbar is a small, compact container, whereas a
+     * page root spans far more nodes, so the node budget distinguishes the two.
+     */
+    private fun isCompactSubtree(node: AccessibilityNodeInfo, limit: Int): Boolean {
+        val counter = intArrayOf(0)
+        return countNodes(node, 0, limit, counter)
+    }
+
+    private fun countNodes(
+        node: AccessibilityNodeInfo?,
+        depth: Int,
+        limit: Int,
+        counter: IntArray
+    ): Boolean {
+        if (node == null || depth > 25) return true
+        counter[0]++
+        if (counter[0] > limit) return false
+        val count = node.childCount
+        for (i in 0 until count) {
+            val child = node.getChild(i) ?: continue
+            val withinLimit = try {
+                countNodes(child, depth + 1, limit, counter)
+            } finally {
+                recycleSafe(child)
+            }
+            if (!withinLimit) return false
+        }
+        return true
     }
 
     private fun nodeLabel(node: AccessibilityNodeInfo): String =
@@ -556,6 +632,7 @@ class WordSelectionService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(toolbarCheckRunnable)
+        handler.removeCallbacks(openSaveRunnable)
         hideButton()
         super.onDestroy()
     }
@@ -565,6 +642,7 @@ class WordSelectionService : AccessibilityService() {
         private const val AUTO_HIDE_MS = 8000L
         private const val MAX_WORD_LENGTH = 120
         private const val TOOLBAR_MAX_ANCESTOR_HOPS = 4
+        private const val TOOLBAR_MAX_NODES = 64
         private val COMPANION_LABELS = setOf(
             "поделиться",
             "share",
