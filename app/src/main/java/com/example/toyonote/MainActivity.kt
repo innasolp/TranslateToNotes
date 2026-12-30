@@ -42,25 +42,36 @@ object YonotePrefs {
         )
     }
 
-    fun save(ctx: Context, cfg: Config) {
-        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+    fun save(ctx: Context, cfg: Config, writeOrder: Boolean = true) {
+        val editor = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
             .putString("api_url", cfg.apiUrl.trim())
             .putString("token", cfg.token.trim())
             .putString("db_id", cfg.databaseId.trim())
             .putString("collection_id", cfg.collectionId.trim())
-            .putInt("next_table_order", cfg.nextTableOrder)
             .putString("col_word_id", cfg.colWordId.trim())
-            .putString("col_translation_id", cfg.colTranslationId.trim())
+            .putString("col_translation_id", cfg.colTranscriptionId.trim())
             .putString("col_transcription_id", cfg.colTranscriptionId.trim())
             .putString("sl", cfg.sourceLang.trim().ifBlank { "auto" })
             .putString("tl", cfg.targetLang.trim().ifBlank { "ru" })
-            .apply()
+        // Only persist next_table_order when the caller explicitly wants to write it, so an
+        // unrelated settings save cannot clobber a newer order bumped by SaveWordActivity.
+        if (writeOrder) editor.putInt("next_table_order", cfg.nextTableOrder)
+        editor.apply()
     }
 
+    private val orderLock = Any()
+
     fun bumpTableOrder(ctx: Context, usedOrder: Int) {
-        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
-            .putInt("next_table_order", usedOrder + 1)
-            .apply()
+        // Atomic read-modify-write so concurrent/late saves can't lose updates, and
+        // never lower the stored order when a late save carries a stale usedOrder.
+        synchronized(orderLock) {
+            val sp = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            val current = sp.getInt("next_table_order", DEFAULT_TABLE_ORDER)
+            val candidate = usedOrder + 1
+            if (candidate > current) {
+                sp.edit().putInt("next_table_order", candidate).apply()
+            }
+        }
     }
 
     data class Config(
@@ -87,6 +98,19 @@ object YonotePrefs {
 }
 
 class MainActivity : Activity() {
+    companion object {
+        private const val STATE_FIELDS = "fields"
+        private const val STATE_ORDER_EDITED = "orderEdited"
+    }
+
+    // Fields registered under stable keys so unsaved input survives recreation
+    // (e.g. rotation), which rebuilds this screen from preferences.
+    private val fields = linkedMapOf<String, EditText>()
+
+    // Track explicit user edits to the order field so that saving other settings
+    // cannot overwrite a newer stored order (bumped by SaveWordActivity).
+    private var orderFieldEdited = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -158,16 +182,6 @@ class MainActivity : Activity() {
             YonotePrefs.DEFAULT_TABLE_ORDER.toString(),
             InputType.TYPE_CLASS_NUMBER
         )
-        // Track explicit user edits to the order field so that saving other settings
-        // cannot overwrite a newer stored order (bumped by SaveWordActivity).
-        var orderFieldEdited = false
-        orderEt.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                orderFieldEdited = true
-            }
-        })
         val (colWordBox, colWordEt) = field(
             "Column ID: Word",
             current.colWordId,
@@ -193,6 +207,35 @@ class MainActivity : Activity() {
             current.targetLang,
             "ru"
         )
+
+        // Register fields under stable keys and restore unsaved values captured in
+        // onSaveInstanceState before arming the order watcher, so a restored order
+        // value is not mistaken for a new user edit.
+        fields.putAll(
+            linkedMapOf(
+                "apiUrl" to urlEt,
+                "token" to tokenEt,
+                "databaseId" to dbEt,
+                "collectionId" to collectionEt,
+                "tableOrder" to orderEt,
+                "colWordId" to colWordEt,
+                "colTranslationId" to colTransEt,
+                "colTranscriptionId" to colPhonEt,
+                "sl" to slEt,
+                "tl" to tlEt
+            )
+        )
+        savedInstanceState?.getBundle(STATE_FIELDS)?.let { saved ->
+            fields.forEach { (key, et) -> saved.getString(key)?.let { et.setText(it) } }
+        }
+        orderFieldEdited = savedInstanceState?.getBoolean(STATE_ORDER_EDITED) ?: false
+        orderEt.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                orderFieldEdited = true
+            }
+        })
 
         val importBtn = Button(this).apply {
                         text = "Fill from JSON"
@@ -244,28 +287,27 @@ class MainActivity : Activity() {
         val saveBtn = Button(this).apply {
             text = "Save settings"
             setOnClickListener {
-                val storedOrder = YonotePrefs.load(this@MainActivity).nextTableOrder
-                // Use the field value only after an explicit user edit; otherwise keep the
-                // latest stored order so saving other settings can't revert a newer bump.
-                val parsedOrder = if (orderFieldEdited) {
-                    orderEt.text.toString().trim().toIntOrNull() ?: storedOrder
-                } else {
-                    storedOrder
-                }
+                val explicitOrder = orderEt.text.toString().trim().toIntOrNull()
+                // Write next_table_order only when the field was explicitly edited with a
+                // valid value; otherwise leave the preference untouched so a concurrent
+                // bump from SaveWordActivity is preserved.
+                val writeOrder = orderFieldEdited && explicitOrder != null
                 val updated = YonotePrefs.Config(
                     apiUrl = urlEt.text.toString(),
                     token = tokenEt.text.toString(),
                     databaseId = dbEt.text.toString(),
                     collectionId = collectionEt.text.toString(),
-                    nextTableOrder = parsedOrder,
+                    nextTableOrder = explicitOrder ?: YonotePrefs.load(this@MainActivity).nextTableOrder,
                     colWordId = colWordEt.text.toString(),
                     colTranslationId = colTransEt.text.toString(),
                     colTranscriptionId = colPhonEt.text.toString(),
                     sourceLang = slEt.text.toString(),
                     targetLang = tlEt.text.toString()
                 )
-                YonotePrefs.save(this@MainActivity, updated)
-                orderEt.setText(parsedOrder.toString())
+                YonotePrefs.save(this@MainActivity, updated, writeOrder)
+                // Reflect the latest stored order in the field (it may have advanced while
+                // this screen was open). Runs before the flag reset below.
+                orderEt.setText(YonotePrefs.load(this@MainActivity).nextTableOrder.toString())
                 orderFieldEdited = false
                 Toast.makeText(this@MainActivity, "Settings saved", Toast.LENGTH_SHORT).show()
             }
@@ -310,5 +352,13 @@ class MainActivity : Activity() {
                 addView(root)
             }
         )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val saved = Bundle()
+        fields.forEach { (key, et) -> saved.putString(key, et.text.toString()) }
+        outState.putBundle(STATE_FIELDS, saved)
+        outState.putBoolean(STATE_ORDER_EDITED, orderFieldEdited)
     }
 }

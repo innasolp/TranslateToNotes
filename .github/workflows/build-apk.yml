@@ -11,7 +11,7 @@ on:
       version_code:
         description: "Build code (integer, must increase; empty = github.run_number)"
         required: false
-        default: "0"
+        default: ""
         type: string
 
 jobs:
@@ -49,7 +49,10 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build debug APK
-        run: gradle assembleDebug
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: gradle assembleDebug -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE"
 
       - uses: actions/upload-artifact@v4
         with:

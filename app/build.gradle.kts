@@ -11,8 +11,14 @@ android {
         applicationId = "com.example.translatetonotes"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+
+        // CI передаёт эти значения через -PversionName / -PversionCode.
+        // Локально используем валидные значения по умолчанию.
+        val requestedVersionName = (project.findProperty("versionName") as? String)?.trim()
+        versionName = if (!requestedVersionName.isNullOrEmpty()) requestedVersionName else "1.0"
+
+        val requestedVersionCode = (project.findProperty("versionCode") as? String)?.trim()?.toIntOrNull()
+        versionCode = if (requestedVersionCode != null && requestedVersionCode > 0) requestedVersionCode else 1
     }
 
     compileOptions {

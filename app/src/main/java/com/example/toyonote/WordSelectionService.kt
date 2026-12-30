@@ -252,15 +252,14 @@ class WordSelectionService : AccessibilityService() {
                 } ?: continue
                 try {
                     val rootPkg = root.packageName?.toString().orEmpty()
-                    if (rootPkg != packageName) {
-                        val copyNode = findCopyNode(root, 0)
-                        if (copyNode != null) {
-                            val hasCompanion = hasCompanionAction(root, 0)
-                            if (copyNode !== root) recycleSafe(copyNode)
-                            if (hasCompanion) {
-                                detectedPkg = rootPkg
-                            }
+                    if (rootPkg == packageName) continue
+                    val copyNode = findCopyNode(root, 0) ?: continue
+                    try {
+                        if (isSelectionToolbarCopy(copyNode)) {
+                            detectedPkg = rootPkg
                         }
+                    } finally {
+                        if (copyNode !== root) recycleSafe(copyNode)
                     }
                 } finally {
                     recycleSafe(root)
@@ -275,55 +274,35 @@ class WordSelectionService : AccessibilityService() {
     private fun clickCopyButtonInWindows(): Boolean {
         val winList = getSortedWindows()
         try {
-            // First, look for the "Copy" button right next to the selection menu items
-            for (requireCompanion in listOf(true, false)) {
-                for (win in winList) {
-                    val root = try {
-                        win.root
-                    } catch (_: Exception) {
-                        null
-                    } ?: continue
+            for (win in winList) {
+                val root = try {
+                    win.root
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                try {
+                    val rootPkg = root.packageName?.toString().orEmpty()
+                    if (rootPkg == packageName) continue
+                    // Only click a Copy control that belongs to a text-selection
+                    // toolbar. A standalone Copy control elsewhere on the page is
+                    // never clicked, otherwise unrelated text ends up on the
+                    // clipboard and is shown in SaveWordActivity.
+                    val copyNode = findCopyNode(root, 0) ?: continue
                     try {
-                        val rootPkg = root.packageName?.toString().orEmpty()
-                        if (rootPkg != packageName) {
-                            val copyNode = findCopyNode(root, 0)
-                            if (copyNode != null) {
-                                try {
-                                    val matches = !requireCompanion || hasCompanionAction(root, 0)
-                                    if (matches && clickNodeOrParent(copyNode)) {
-                                        return true
-                                    }
-                                } finally {
-                                    if (copyNode !== root) recycleSafe(copyNode)
-                                }
-                            }
+                        if (isSelectionToolbarCopy(copyNode) && clickNodeOrParent(copyNode)) {
+                            return true
                         }
                     } finally {
-                        recycleSafe(root)
+                        if (copyNode !== root) recycleSafe(copyNode)
                     }
+                } finally {
+                    recycleSafe(root)
                 }
             }
         } finally {
             winList.forEach { recycleWindowSafe(it) }
         }
-
-        val activeRoot = try {
-            rootInActiveWindow
-        } catch (_: Exception) {
-            null
-        } ?: return false
-
-        return try {
-            if (activeRoot.packageName?.toString().orEmpty() == packageName) return false
-            val copyNode = findCopyNode(activeRoot, 0) ?: return false
-            try {
-                clickNodeOrParent(copyNode)
-            } finally {
-                if (copyNode !== activeRoot) recycleSafe(copyNode)
-            }
-        } finally {
-            recycleSafe(activeRoot)
-        }
+        return false
     }
 
     private fun findSelectedText(node: AccessibilityNodeInfo?, depth: Int): String? {
@@ -396,6 +375,29 @@ class WordSelectionService : AccessibilityService() {
                 recycleSafe(child)
             }
         }
+        return false
+    }
+
+    /**
+     * A "Copy" control belongs to a text-selection toolbar only when a nearby
+     * ancestor container also holds a companion action (Share, Select all,
+     * Translate, Cut, ...). The companion must live inside the same toolbar, so a
+     * standalone page Copy control paired with an unrelated Share control
+     * elsewhere in the window is rejected. The search climbs a small, bounded
+     * number of ancestor levels so nested toolbar layouts are still supported.
+     */
+    private fun isSelectionToolbarCopy(copyNode: AccessibilityNodeInfo): Boolean {
+        var container: AccessibilityNodeInfo? = copyNode.parent
+        var hops = 0
+        while (container != null && hops < TOOLBAR_MAX_ANCESTOR_HOPS) {
+            val hasCompanion = hasCompanionAction(container, 0)
+            val parent = if (hasCompanion) null else container.parent
+            recycleSafe(container)
+            if (hasCompanion) return true
+            container = parent
+            hops++
+        }
+        if (container != null) recycleSafe(container)
         return false
     }
 
@@ -562,6 +564,7 @@ class WordSelectionService : AccessibilityService() {
         const val EXTRA_READ_CLIPBOARD = "read_clipboard"
         private const val AUTO_HIDE_MS = 8000L
         private const val MAX_WORD_LENGTH = 120
+        private const val TOOLBAR_MAX_ANCESTOR_HOPS = 4
         private val COMPANION_LABELS = setOf(
             "поделиться",
             "share",

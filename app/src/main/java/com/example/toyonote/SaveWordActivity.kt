@@ -5,7 +5,9 @@ import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.View
 import android.widget.CheckBox
 import android.widget.EditText
@@ -27,6 +29,7 @@ import java.util.concurrent.Executors
 class SaveWordActivity : Activity() {
 
     private val executor = Executors.newSingleThreadExecutor()
+    private var pendingSave: java.util.concurrent.Future<*>? = null
     private var clipboardHandled = false
     private lateinit var config: YonotePrefs.Config
 
@@ -99,6 +102,18 @@ class SaveWordActivity : Activity() {
     }
 
     private fun showSaveDialog(rawText: String, cfg: YonotePrefs.Config) {
+        // Tracks whether the user edited the field after the translation request began,
+        // so a late-arriving fetch result does not overwrite their manual input.
+        var translationEdited = false
+        var transcriptionEdited = false
+        fun trackUserEdit(onEdit: () -> Unit) = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                onEdit()
+            }
+        }
+
         val wordInput = EditText(this).apply {
             hint = "Word"
             setText(rawText)
@@ -107,6 +122,7 @@ class SaveWordActivity : Activity() {
             hint = "Translation (loading...)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             maxLines = 4
+            addTextChangedListener(trackUserEdit { translationEdited = true })
         }
         val variantsHint = TextView(this).apply {
             text = "Translation variants:"
@@ -120,6 +136,7 @@ class SaveWordActivity : Activity() {
         }
         val transcriptionInput = EditText(this).apply {
             hint = "Transcription"
+            addTextChangedListener(trackUserEdit { transcriptionEdited = true })
         }
         val statusText = TextView(this).apply {
             textSize = 13f
@@ -141,8 +158,8 @@ class SaveWordActivity : Activity() {
             .setTitle("Add to Yonote")
             .setView(ScrollView(this).apply { addView(content) })
             .setPositiveButton("Save", null)
-            .setNegativeButton("Cancel") { _, _ -> finish() }
-            .setOnCancelListener { finish() }
+            .setNegativeButton("Cancel") { _, _ -> pendingSave?.cancel(false); finish() }
+            .setOnCancelListener { pendingSave?.cancel(false); finish() }
             .create()
 
         dialog.show()
@@ -162,7 +179,7 @@ class SaveWordActivity : Activity() {
             saveBtn.text = "Saving..."
             statusText.text = "Sending to Yonote..."
 
-            executor.execute {
+            pendingSave = executor.submit {
                 val (ok, info) = postToYonote(cfg, word, translation, transcription)
                 if (ok) {
                     // Persist the successful save order before the lifecycle guard so a
@@ -195,7 +212,11 @@ class SaveWordActivity : Activity() {
                     } else {
                         "No variants found — enter manually"
                     }
-                    transcriptionInput.setText(transcription)
+                    // Only apply fetched values to fields the user has not edited since
+                    // the request began; all fetched variants are still offered below.
+                    if (!transcriptionEdited) {
+                        transcriptionInput.setText(transcription)
+                    }
 
                     if (variants.isNotEmpty()) {
                         variantsHint.visibility = View.VISIBLE
@@ -217,7 +238,7 @@ class SaveWordActivity : Activity() {
                         boxes.add(cb)
                         variantsContainer.addView(cb)
                     }
-                    if (variants.isNotEmpty()) syncTranslation()
+                    if (variants.isNotEmpty() && !translationEdited) syncTranslation()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
