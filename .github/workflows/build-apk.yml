@@ -1,0 +1,60 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch: 
+     inputs:
+      version_name:
+        description: "Full version (e.g. 1.2.0)"
+        required: true
+        default: "1.0.0"
+        type: string
+      version_code:
+        description: "Build code (integer, must increase; empty = github.run_number)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Compute version
+        id: version
+        env:
+          INPUT_NAME: ${{ inputs.version_name }}
+          INPUT_CODE: ${{ inputs.version_code }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          echo "version_name=${INPUT_NAME// /}" >> "$GITHUB_OUTPUT"
+          if [ -n "${INPUT_CODE// /}" ]; then
+            echo "version_code=${INPUT_CODE// /}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version_code=${RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build debug APK
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: gradle assembleDebug -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TranslateToNotes-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
