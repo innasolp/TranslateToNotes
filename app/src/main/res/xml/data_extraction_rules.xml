@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Backup / transfer rules for Android 12 (API 31) and higher.
+
+    android:allowBackup="false" disables cloud backups, but on some Android 12+
+    devices it does NOT disable device-to-device (D2D) transfers. Import drafts
+    are transient temp files written to the "file" domain via File.createTempFile
+    (DRAFT_FILE_PREFIX + DRAFT_FILE_SUFFIX, i.e. json_import_draft_*.tmp) and hold
+    a copy of the user's imported JSON, so they must never leave the device. The
+    whole "file" domain is excluded from both cloud backup and device transfer;
+    that domain contains only these drafts, and backup rules cannot match the
+    per-snapshot unique file names with a wildcard, so the domain is excluded as
+    a whole.
+
+    On Android 11 (API 30) and lower, allowBackup="false" already disables all
+    backup and transfer, so no additional rules are required there.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="." />
+    </device-transfer>
+</data-extraction-rules>
